@@ -99,7 +99,7 @@ def referenced_tables(conn, plan):
 def execution_ms(conn, query, timeout_ms, repeat):
     """Fastest of a few executions, so a cold cache is not mistaken for a slow plan."""
     best = None
-    for _ in range(repeat):
+    for attempt in range(repeat):
         try:
             with conn.transaction():
                 conn.execute(f"set local statement_timeout = {int(timeout_ms)}")
@@ -107,6 +107,8 @@ def execution_ms(conn, query, timeout_ms, repeat):
         except psycopg.errors.QueryCanceled:
             return (best, False) if best is not None else (float(timeout_ms), True)
         best = took if best is None else min(best, took)
+        if best >= 1000 and attempt:      # slow queries: one warm-up run and one real run are enough
+            break
     return best, False
 
 
@@ -116,6 +118,10 @@ def sample(conn, queries, runs=50, measure=True, timeout_ms=10_000, repeat=3, se
 
     Every trial is one transaction that is rolled back: the statistics it draws are never committed.
     After ANALYZE the transaction becomes read-only, so a query under test cannot write anything.
+
+    A query is only executed once it has shown two different plans; `measure="all"` times every plan. A plan can
+    only be timed in a trial that produces it, so there are up to `runs` extra trials, not counted in the
+    shares, for plans still without a time.
     """
     results = [Result(name, text, reference_ms=reference_ms) for name, text in queries]
     for r in results:
@@ -128,7 +134,17 @@ def sample(conn, queries, runs=50, measure=True, timeout_ms=10_000, repeat=3, se
     live = [r for r in results if not r.error]
     tables = sorted(set().union(*(r.tables for r in live))) if live else []
     seen = {id(r): {} for r in live}
-    for trial in range(runs if live else 0):
+
+    def untimed(r):
+        plans = seen[id(r)].values()
+        return (measure and not r.error and not has_parameters(r.sql) and (measure == "all" or len(plans) > 1)
+                and any(p.ms is None for p in plans))
+
+    for trial in range(2 * runs if live else 0):
+        counting = trial < runs
+        active = [r for r in live if not r.error and (counting or untimed(r))]
+        if not active:
+            break
         with conn.transaction(force_rollback=True):
             conn.execute("set local lock_timeout = '10s'")
             for statement in setup:
@@ -136,20 +152,20 @@ def sample(conn, queries, runs=50, measure=True, timeout_ms=10_000, repeat=3, se
             for schema, name in tables:
                 conn.execute(sql.SQL("analyze {}").format(sql.Identifier(schema, name)))
             conn.execute("set transaction read only")
-            for r in live:
-                if r.error:
-                    continue
+            for r in active:
                 try:
                     with conn.transaction():
                         tree = explain(conn, r.sql)["Plan"]
-                        r.words |= condition_words(tree)
-                        plan = seen[id(r)].setdefault(shape(tree), Plan(brief(tree)))
-                        plan.runs += 1
-                        if measure and plan.ms is None and not has_parameters(r.sql):
+                        key = shape(tree)
+                        if counting:
+                            r.words |= condition_words(tree)
+                            seen[id(r)].setdefault(key, Plan(brief(tree))).runs += 1
+                        plan = seen[id(r)].get(key)
+                        if plan and plan.ms is None and untimed(r):
                             plan.ms, plan.timed_out = execution_ms(conn, r.sql, timeout_ms, repeat)
                 except psycopg.Error as e:
                     r.error = str(e).strip().splitlines()[0]
-        if progress:
+        if progress and counting:
             progress(trial + 1, runs)
     for r in live:
         r.plans = sorted(seen[id(r)].values(), key=lambda p: -p.runs)

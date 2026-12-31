@@ -1,0 +1,22 @@
+RISKY     q022.sql   40% of samples get a plan 3x slower than the best one   (95% interval 29% to 53%)
+           60%         39 ms  Aggregate(Gather(Aggregate(Nested Loop(Merge Join(Index Only Scan idx_votes_userid, Index Scan users_pkey), Memoize(Index Scan idx_posts_owneruserid)))))
+           40%        112 ms  Aggregate(Gather(Aggregate(Merge Join(Merge Join(Index Only Scan idx_votes_userid, Materialize(Index Scan idx_posts_owneruserid)), Index Scan users_pkey))))
+          fix: alter table "public"."posts" alter column "creationdate" set statistics 1000; then ANALYZE
+               tried it: worst plans 40% -> 0% of samples (95% interval up to 6%), slowest plan seen 112 ms -> 40.2 ms
+RISKY     q049.sql   48% of samples get a plan 2x slower than the best one   (95% interval 36% to 61%)
+           52%        628 ms  Aggregate(Gather(Aggregate(Hash Join(Seq Scan comments, Hash(Nested Loop(Merge Join(Merge Join(Index Scan idx_votes_userid, Index Scan idx_badges_userid), Index Scan users_pkey), Index Scan idx_posts_owneruserid))))))
+           48%         1.3 s  Aggregate(Gather(Aggregate(Merge Join(Sort(Seq Scan comments), Materialize(Nested Loop(Merge Join(Merge Join(Index Scan idx_votes_userid, Index Scan idx_badges_userid), Index Scan users_pkey), Index Scan idx_posts_owneruserid))))))
+          fix: none proven. Raise --runs if the slow plan is rare, or look at the query and its indexes
+RISKY     q094.sql   28% of samples get a plan 4x slower than the best one   (95% interval 19% to 41%)
+           72%       22.9 ms  Aggregate(Gather(Aggregate(Nested Loop(Merge Join(Index Only Scan idx_votes_userid, Index Scan users_pkey), Memoize(Index Scan idx_posts_owneruserid)))))
+           28%        102 ms  Aggregate(Gather(Aggregate(Merge Join(Merge Join(Index Only Scan idx_votes_userid, Materialize(Index Scan idx_posts_owneruserid)), Index Scan users_pkey))))
+          fix: alter table "public"."posts" alter column "id" set statistics 1000; then ANALYZE
+               tried it: worst plans 28% -> 0% of samples (95% interval up to 6%), slowest plan seen 102 ms -> 22.7 ms
+RISKY     q132.sql   67% of samples get a plan 31x slower than the best one   (95% interval 54% to 77%)
+           67%        418 ms  Aggregate(Gather(Aggregate(Merge Join(Merge Join(Index Only Scan idx_comments_userid, Index Scan users_pkey), Materialize(Merge Join(Merge Join(Index Scan idx_votes_userid, Index Scan idx_posthistory_userid), Sort(Seq Scan posts)))))))
+           22%       13.7 ms  Aggregate(Gather(Aggregate(Nested Loop(Nested Loop(Nested Loop(Merge Join(Index Scan idx_votes_userid, Index Scan users_pkey), Index Scan idx_posts_owneruserid), Index Scan idx_posthistory_userid), Memoize(Index Only Scan idx_comments_userid)))))
+           12%       25.3 ms  Aggregate(Gather(Aggregate(Merge Join(Index Only Scan idx_comments_userid, Materialize(Nested Loop(Nested Loop(Merge Join(Index Scan idx_votes_userid, Index Scan users_pkey), Index Scan idx_posts_owneruserid), Index Scan idx_posthistory_userid))))))
+          fix: alter table "public"."comments" alter column "id" set statistics 1000; then ANALYZE
+               tried it: worst plans 67% -> 0% of samples (95% interval up to 6%), slowest plan seen 418 ms -> 13.9 ms
+
+4 queries: 4 risky

@@ -1,0 +1,6 @@
+RISKY     clerk_query.sql   5% of samples get a plan 384x slower than the best one   (95% interval 3% to 8%)
+           63%      0.867 ms  Bitmap Heap Scan jobs(BitmapAnd(Bitmap Index Scan jobs_owner_idx, Bitmap Index Scan jobs_parent_idx))
+           32%      0.011 ms  Index Scan jobs_owner_idx
+            5%       4.22 ms  Index Scan jobs_parent_idx
+
+1 queries: 1 risky

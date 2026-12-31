@@ -34,7 +34,7 @@ def test_statistics_are_left_as_they_were(conn):
 ])
 def test_writes_are_never_executed(conn, text):
     before = conn.execute("select count(*) from pf.notes").fetchone()
-    result = sample(conn, [("w", text)], runs=2)[0]
+    result = sample(conn, [("w", text)], runs=2, measure="all")[0]
     assert "read-only" in result.error
     assert conn.execute("select count(*) from pf.notes").fetchone() == before
 
@@ -50,8 +50,13 @@ def test_no_measure_never_runs_the_query(conn):
     assert result.plans[0].ms is None and not result.error
 
 
+def test_a_stable_query_is_never_executed(conn):
+    result = sample(conn, [("s", "select pg_sleep(60)")], runs=3)[0]
+    assert result.verdict(2, 1) == "STABLE" and result.plans[0].ms is None
+
+
 def test_timeout_is_reported_not_raised(conn):
-    result = sample(conn, [("s", "select pg_sleep(60)")], runs=1, timeout_ms=200)[0]
+    result = sample(conn, [("s", "select pg_sleep(60)")], runs=1, measure="all", timeout_ms=200)[0]
     assert result.plans[0].timed_out and result.plans[0].ms == 200
 
 

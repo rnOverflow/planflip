@@ -1,4 +1,5 @@
 """Look for a statistics target that stops a risky query from flipping, and prove it by sampling again."""
+import math
 from dataclasses import dataclass
 
 from psycopg import sql
@@ -35,7 +36,7 @@ def candidate_columns(conn, result):
 
 
 def find_fix(conn, result, factor, min_ms, runs, timeout_ms=10_000):
-    """Try each column alone, then all together. Returns the simplest change that helps, or None."""
+    """Try each column alone, then all together. Returns the simplest change shown to help, or None."""
     columns = candidate_columns(conn, result)[:MAX_COLUMNS]
     worst = max(p.ms for p in result.plans)
     # Judge a fix by the dangerous plans, those within 4x of the slowest one. Otherwise a harmless 1 ms
@@ -48,7 +49,7 @@ def find_fix(conn, result, factor, min_ms, runs, timeout_ms=10_000):
     best = None
     for statements in attempts:
         # reference_ms: a change that makes the slow plan permanent must not look like a stable, good result.
-        again = sample(conn, [(result.name, result.sql)], runs, timeout_ms=timeout_ms, setup=statements,
+        again = sample(conn, [(result.name, result.sql)], runs, measure="all", timeout_ms=timeout_ms, setup=statements,
                        reference_ms=result.best_ms)[0]
         if again.error or not again.measured:
             continue
@@ -57,4 +58,7 @@ def find_fix(conn, result, factor, min_ms, runs, timeout_ms=10_000):
             best = Fix(statements, before, after, high, worst, max(p.ms for p in again.plans))
         if after == 0:
             break
-    return best if best and best.after < before_low else None
+    # Newcombe's 95% interval for the difference of two shares: 0 of 50 after 1 of 50 proves nothing.
+    if best and best.before - best.after > math.hypot(before - before_low, best.after_high - best.after):
+        return best
+    return None

@@ -1,0 +1,28 @@
+query      predicted  observed   (share of the most common plan)
+q022.sql        68%       76%   
+q023.sql        99%      100%   
+q030.sql        99%       99%   
+q032.sql        96%       98%   
+q033.sql        90%       90%   
+q037.sql        89%       88%   
+q044.sql        93%       92%   
+q049.sql        51%       60%   
+q053.sql        95%       95%   
+q066.sql        99%      100%   
+q073.sql        66%       66%   
+q074.sql        85%       88%   
+q078.sql        99%      100%   
+q094.sql        75%       84%   
+q095.sql        89%       88%   
+q098.sql        85%       89%   
+q107.sql        80%       83%   
+q108.sql        89%       90%   
+q109.sql        89%       88%   
+q110.sql        78%       70%   
+q112.sql        89%       88%   
+q132.sql        80%       83%   
+q133.sql        98%       97%   
+q144.sql        89%       88%   
+
+24 of 146 queries flip. 24 of 24 predictions agree within 95% intervals; average difference 2.5%.
+122 called stable, of which 3 flipped at least once in 200 fresh runs: [('q034.sql', 1), ('q111.sql', 3), ('q140.sql', 3)]

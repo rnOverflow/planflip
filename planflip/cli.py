@@ -37,10 +37,14 @@ def top_queries(dsn, count):
     return [(f"queryid {queryid}", " ".join(split_sql(text)[:1])) for queryid, text in rows]
 
 
+def duration(value):
+    return f"{value / 1000:.1f} s" if value >= 1000 else f"{value:.3g} ms"
+
+
 def ms(plan):
     if plan.ms is None:
         return "not timed"
-    value = f"{plan.ms / 1000:.1f} s" if plan.ms >= 1000 else f"{plan.ms:.3g} ms"
+    value = duration(plan.ms)
     return f"over {value}" if plan.timed_out else value
 
 
@@ -82,11 +86,11 @@ def show(results, fixes, factor, min_ms):
         if r.name in fixes:
             fix = fixes[r.name]
             if fix:
-                print(plain(f"          fix: {'; '.join(fix.statements)}; then ANALYZE"))
+                print(plain(f"          {'helps' if fix.after else 'fix'}: {'; '.join(fix.statements)}; then ANALYZE"))
                 print(f"               tried it: worst plans {fix.before:.0%} -> {fix.after:.0%} of samples (95% interval up to "
-                      f"{fix.after_high:.0%}), slowest plan seen {fix.worst_before:.3g} -> {fix.worst_after:.3g} ms")
+                      f"{fix.after_high:.0%}), slowest plan seen {duration(fix.worst_before)} -> {duration(fix.worst_after)}")
             else:
-                print("          fix: no statistics target helped; look at the query or its indexes")
+                print("          fix: none proven. Raise --runs if the slow plan is rare, or look at the query and its indexes")
     count = {}
     for r in results:
         verdict = r.verdict(factor, min_ms)
