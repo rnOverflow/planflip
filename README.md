@@ -92,7 +92,9 @@ These are analytical queries that join up to 7 tables. Expect fewer flips for si
 
 **The Clerk case.** [`bench/clerk.sql`](bench/clerk.sql) builds a 150-million-row table with a column that is almost
 always `NULL`, using default Postgres settings. By arithmetic, 5% of samples should contain no value at all.
-planflip saw the resulting bad plan in 5% of 300 samples: 4.2 ms instead of 0.011 ms, or 384x slower. That is small
+planflip saw a bad plan in 5% of 300 samples: 4.2 ms instead of 0.011 ms, or 384x slower. A separate run
+([`bench/clerk_cause.py`](bench/clerk_cause.py)) confirms the cause: all 9 samples without a value gave the bad plan,
+and none of the other 291 did. That is small
 for one call and serious for a query that runs thousands of times a second. This is my reconstruction from Clerk's
 description, not their schema or query.
 

@@ -1,0 +1,3 @@
+    9  all NULL     Index Scan jobs_parent_idx
+  193  saw a value  Bitmap Heap Scan jobs(BitmapAnd(Bitmap Index Scan jobs_owner_idx, Bitmap Index Scan jobs_parent_idx))
+   98  saw a value  Index Scan jobs_owner_idx
