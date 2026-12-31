@@ -14,11 +14,11 @@ def stats(conn):
 
 
 def test_finds_the_rare_slow_plan(conn):
-    risky, stable = sample(conn, [("risky", RISKY), ("stable", STABLE)], runs=60)
+    risky, stable = sample(conn, [("risky", RISKY), ("stable", STABLE)], runs=150)
     assert risky.verdict(2, 1) == "RISKY", risky
-    share, low, high = risky.slow_share(2, 1)
-    assert low < 0.22 < high or abs(share - 0.22) < 0.2          # theory says 22%, see conftest
-    assert stable.verdict(2, 1) == "STABLE" and stable.runs == 60
+    share, _, _ = risky.slow_share(2, 1)
+    assert abs(share - 0.22) < 0.15          # theory says 22%, see conftest; 0.15 is over 4 standard errors
+    assert stable.verdict(2, 1) == "STABLE" and stable.runs == 150
 
 
 def test_statistics_are_left_as_they_were(conn):

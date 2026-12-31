@@ -34,11 +34,11 @@ def dsn():
 @pytest.fixture(scope="session")
 def data(dsn):
     """The shape of the Clerk outage in miniature: `parent` is NULL in all but 1 of 200 rows, and ANALYZE looks
-    at 300 rows (statistics target 1), so about e^-1.5 = 22% of samples see no value at all."""
+    at 300 rows (statistics target 1), so about e^-1.5 = 22% of samples see no value at all. Those, and only those, lead to the slow plan."""
     with psycopg.connect(dsn, autocommit=True) as c:
         c.execute("drop schema if exists pf cascade")
         c.execute("create schema pf")
-        c.execute("""create table pf.jobs as select i as id, (random() * 100000)::int as owner,
+        c.execute("""create table pf.jobs as select i as id, (random() * 2000)::int as owner,
                      case when i % 200 = 0 then i end as parent, repeat('x', 60) as body
                      from generate_series(1, 4000000) i""")
         c.execute("alter table pf.jobs set (autovacuum_enabled = off)")
