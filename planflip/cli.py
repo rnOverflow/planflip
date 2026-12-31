@@ -58,7 +58,9 @@ def as_json(results, fixes, factor, min_ms):
             share, low, high = r.slow_share(factor, min_ms)
             item.update(slow_share=share, slow_share_95=[low, high], slowdown=r.slowdown())
             fix = fixes.get(r.name)
-            item["fix"] = fix and {"statements": fix.statements, "slow_share_after": fix.after}
+            item["fix"] = fix and {"statements": fix.statements, "worst_share_before": fix.before,
+                                   "worst_share_after": fix.after, "worst_ms_before": fix.worst_before,
+                                   "worst_ms_after": fix.worst_after}
         out.append(item)
     return json.dumps(out, indent=2)
 
@@ -81,7 +83,8 @@ def show(results, fixes, factor, min_ms):
             fix = fixes[r.name]
             if fix:
                 print(plain(f"          fix: {'; '.join(fix.statements)}; then ANALYZE"))
-                print(f"               tried it: {fix.before:.0%} -> {fix.after:.0%} slow (95% interval up to {fix.after_high:.0%})")
+                print(f"               tried it: worst plans {fix.before:.0%} -> {fix.after:.0%} of samples (95% interval up to "
+                      f"{fix.after_high:.0%}), slowest plan seen {fix.worst_before:.3g} -> {fix.worst_after:.3g} ms")
             else:
                 print("          fix: no statistics target helped; look at the query or its indexes")
     count = {}

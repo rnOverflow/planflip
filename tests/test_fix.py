@@ -28,6 +28,15 @@ def test_finds_a_fix_that_works_when_really_applied(conn):
             conn.execute(f"alter table pf.jobs alter {column} set statistics 1")
 
 
+def test_a_leftover_harmless_plan_does_not_hide_a_fix(conn, monkeypatch):
+    before = Result("q", "", [Plan("good", 30, 0.01), Plan("meh", 10, 1.2), Plan("bad", 10, 40)])
+    after = Result("q", "", [Plan("good", 35, 0.01), Plan("meh", 15, 1.2)], reference_ms=0.01)
+    monkeypatch.setattr("planflip.fix.candidate_columns", lambda *a: [("s", "t", "c", 1000)])
+    monkeypatch.setattr("planflip.fix.sample", lambda *a, **k: [after])
+    fix = find_fix(conn, before, 2, 1, runs=50)
+    assert (fix.before, fix.after, fix.worst_after) == (0.2, 0, 1.2)
+
+
 def test_a_permanently_slow_plan_is_not_a_fix():
     slow = Result("q", "", [Plan("bad", runs=50, ms=500)], reference_ms=1)
     assert slow.slow_share(2, 1)[0] == 1
@@ -37,7 +46,7 @@ def test_json(data, tmp_path, capsys):
     (tmp_path / "risky.sql").write_text(RISKY)
     assert main([str(tmp_path), "--dsn", data, "--runs", "40", "--fix", "--json"]) == 1
     item = json.loads(capsys.readouterr().out)[0]
-    assert item["verdict"] == "RISKY" and item["fix"]["slow_share_after"] < item["slow_share"]
+    assert item["verdict"] == "RISKY" and item["fix"]["worst_ms_after"] < item["fix"]["worst_ms_before"]
 
 
 def test_top_queries_with_placeholders(conn, data, capsys):

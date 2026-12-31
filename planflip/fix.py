@@ -14,6 +14,8 @@ class Fix:
     before: float
     after: float
     after_high: float      # top of the 95% interval
+    worst_before: float    # slowest plan seen, in ms
+    worst_after: float
 
 
 def candidate_columns(conn, result):
@@ -35,6 +37,10 @@ def candidate_columns(conn, result):
 def find_fix(conn, result, factor, min_ms, runs, timeout_ms=10_000):
     """Try each column alone, then all together. Returns the simplest change that helps, or None."""
     columns = candidate_columns(conn, result)[:MAX_COLUMNS]
+    worst = max(p.ms for p in result.plans)
+    # Judge a fix by the dangerous plans, those within 4x of the slowest one. Otherwise a harmless 1 ms
+    # plan that remains would hide that a 40 ms plan is gone.
+    factor = max(factor, worst / 4 / max(result.best_ms, 0.001))
     before, before_low, _ = result.slow_share(factor, min_ms)
     alter = [sql.SQL("alter table {} alter column {} set statistics {}").format(
         sql.Identifier(s, t), sql.Identifier(c), sql.Literal(n)).as_string(conn) for s, t, c, n in columns]
@@ -48,7 +54,7 @@ def find_fix(conn, result, factor, min_ms, runs, timeout_ms=10_000):
             continue
         after, _, high = again.slow_share(factor, min_ms)
         if best is None or after < best.after:
-            best = Fix(statements, before, after, high)
+            best = Fix(statements, before, after, high, worst, max(p.ms for p in again.plans))
         if after == 0:
             break
     return best if best and best.after < before_low else None
