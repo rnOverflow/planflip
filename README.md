@@ -82,9 +82,9 @@ Exchange data, about 1 million rows, 146 queries, Postgres 16, one laptop):
 | | |
 |---|---|
 | Queries whose plan depends on the sample | 24 of 146 |
-| Of those, predicted share agrees with 200 fresh runs (95% intervals overlap) | 24 of 24, average difference 3.4 points |
+| Of those, predicted share agrees with 200 fresh runs (95% intervals overlap) | 24 of 24, average difference 2.5 points |
 | Called stable in 100 samples | 122 |
-| Of those, flipped at least once in 200 fresh runs | 3 (once or twice each) |
+| Of those, flipped at least once in 200 fresh runs | 3 (one to three times each) |
 | Flips that matter (at least 2x slower) | 4, the worst about 31x |
 | Fixes found for those 4 | 3 remove the slow plan in all 60 re-tested samples, 1 has no proven fix |
 
