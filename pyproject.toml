@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "planflip"
+version = "0.1.0"
+description = "Find Postgres queries that could suddenly switch to a slow plan after a routine ANALYZE"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = ["psycopg[binary]>=3.1"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+planflip = "planflip.cli:main"
+
+[tool.setuptools]
+packages = ["planflip"]

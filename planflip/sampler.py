@@ -1,0 +1,146 @@
+"""Re-draw Postgres statistics many times and record which plan each query gets."""
+from dataclasses import dataclass, field
+
+import psycopg
+from psycopg import sql
+
+from .plans import brief, interval, shape, walk
+
+
+@dataclass
+class Plan:
+    text: str
+    runs: int = 0
+    ms: float = None          # best of a few executions; None = not measured
+    timed_out: bool = False   # then ms is the limit, so the real time is at least that
+
+
+@dataclass
+class Result:
+    name: str
+    sql: str
+    plans: list = field(default_factory=list)
+    error: str = None
+    tables: set = field(default_factory=set)
+
+    @property
+    def runs(self):
+        return sum(p.runs for p in self.plans)
+
+    @property
+    def measured(self):
+        return bool(self.plans) and all(p.ms is not None for p in self.plans)
+
+    @property
+    def best_ms(self):
+        return min(p.ms for p in self.plans)
+
+    def slowdown(self):
+        """Slowest plan against fastest plan. None if it was not measured."""
+        return max(p.ms for p in self.plans) / max(self.best_ms, 0.001) if self.measured else None
+
+    def slow_plans(self, factor, min_ms):
+        if not self.measured:
+            return []
+        return [p for p in self.plans if p.ms >= factor * self.best_ms and p.ms - self.best_ms >= min_ms]
+
+    def slow_share(self, factor, min_ms):
+        """(share of samples that got a slow plan, low, high) with a 95% interval."""
+        hits = sum(p.runs for p in self.slow_plans(factor, min_ms))
+        return (hits / self.runs if self.runs else 0.0, *interval(hits, self.runs))
+
+    def verdict(self, factor, min_ms):
+        if self.error:
+            return "ERROR"
+        if len(self.plans) < 2:
+            return "STABLE"
+        if not self.measured:
+            return "FLIPS"
+        if all(p.timed_out for p in self.plans):
+            return "UNKNOWN"
+        return "RISKY" if self.slow_plans(factor, min_ms) else "HARMLESS"
+
+
+def explain(conn, query, analyze=False):
+    options = "analyze, timing off, " if analyze else "verbose, "
+    # binary=True uses the extended protocol, which refuses more than one statement per call.
+    row = conn.execute(f"explain ({options}format json) {query}", binary=True).fetchone()
+    return row[0][0]
+
+
+def referenced_tables(conn, plan):
+    """Tables in a plan as (schema, name). Partitions become their topmost parent."""
+    found = set()
+    for node in walk(plan):
+        if node.get("Relation Name") and node.get("Schema"):
+            found.add((node["Schema"], node["Relation Name"]))
+    out = set()
+    for schema, name in found:
+        row = conn.execute(
+            """with recursive up(oid, depth) as (
+                   select c.oid, 0 from pg_class c join pg_namespace n on n.oid = c.relnamespace
+                   where n.nspname = %s and c.relname = %s and c.relkind in ('r', 'p', 'm')
+                   union all select i.inhparent, depth + 1 from pg_inherits i join up on i.inhrelid = up.oid)
+               select n.nspname, c.relname from up join pg_class c on c.oid = up.oid
+               join pg_namespace n on n.oid = c.relnamespace order by depth desc limit 1""", (schema, name)).fetchone()
+        if row and row[0] != "pg_catalog":
+            out.add(tuple(row))
+    return out
+
+
+def execution_ms(conn, query, timeout_ms, repeat):
+    """Fastest of a few executions, so a cold cache is not mistaken for a slow plan."""
+    best = None
+    for _ in range(repeat):
+        try:
+            with conn.transaction():
+                conn.execute(f"set local statement_timeout = {int(timeout_ms)}")
+                took = explain(conn, query, analyze=True)["Execution Time"]
+        except psycopg.errors.QueryCanceled:
+            return (best, False) if best is not None else (float(timeout_ms), True)
+        best = took if best is None else min(best, took)
+    return best, False
+
+
+def sample(conn, queries, runs=50, measure=True, timeout_ms=10_000, repeat=3, setup=(), progress=None):
+    """Check (name, sql) pairs. `setup` is SQL applied inside every trial, such as ALTER TABLE statements.
+
+    Every trial is one transaction that is rolled back: the statistics it draws are never committed.
+    After ANALYZE the transaction becomes read-only, so a query under test cannot write anything.
+    """
+    results = [Result(name, text) for name, text in queries]
+    for r in results:
+        try:
+            with conn.transaction(force_rollback=True):
+                conn.execute("set transaction read only")
+                r.tables = referenced_tables(conn, explain(conn, r.sql)["Plan"])
+        except psycopg.Error as e:
+            r.error = str(e).strip().splitlines()[0]
+    live = [r for r in results if not r.error]
+    tables = sorted(set().union(*(r.tables for r in live))) if live else []
+    seen = {id(r): {} for r in live}
+    for trial in range(runs if live else 0):
+        with conn.transaction(force_rollback=True):
+            conn.execute("set local lock_timeout = '10s'")
+            for statement in setup:
+                conn.execute(statement)
+            for schema, name in tables:
+                conn.execute(sql.SQL("analyze {}").format(sql.Identifier(schema, name)))
+            conn.execute("set transaction read only")
+            for r in live:
+                if r.error:
+                    continue
+                try:
+                    with conn.transaction():
+                        tree = explain(conn, r.sql)["Plan"]
+                        plan = seen[id(r)].setdefault(shape(tree), Plan(brief(tree)))
+                        plan.runs += 1
+                        if measure and plan.ms is None:
+                            plan.ms, plan.timed_out = execution_ms(conn, r.sql, timeout_ms, repeat)
+                except psycopg.Error as e:
+                    r.error = str(e).strip().splitlines()[0]
+        if progress:
+            progress(trial + 1, runs)
+    for r in live:
+        r.plans = sorted(seen[id(r)].values(), key=lambda p: -p.runs)
+    return results
