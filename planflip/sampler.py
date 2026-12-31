@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 import psycopg
 from psycopg import sql
 
-from .plans import brief, interval, shape, walk
+from .plans import brief, condition_words, has_parameters, interval, shape, split_sql, walk
 
 
 @dataclass
@@ -22,6 +22,8 @@ class Result:
     plans: list = field(default_factory=list)
     error: str = None
     tables: set = field(default_factory=set)
+    words: set = field(default_factory=set)      # identifiers in its conditions, used to look for a fix
+    reference_ms: float = None                   # fastest time seen before a fix was tried
 
     @property
     def runs(self):
@@ -33,7 +35,8 @@ class Result:
 
     @property
     def best_ms(self):
-        return min(p.ms for p in self.plans)
+        times = [p.ms for p in self.plans]
+        return min(times if self.reference_ms is None else times + [self.reference_ms])
 
     def slowdown(self):
         """Slowest plan against fastest plan. None if it was not measured."""
@@ -62,6 +65,11 @@ class Result:
 
 
 def explain(conn, query, analyze=False):
+    if has_parameters(query):
+        # Placeholders need the simple protocol, which would accept several statements, so check first.
+        if len(split_sql(query)) != 1:
+            raise psycopg.ProgrammingError("more than one statement")
+        return conn.execute(f"explain (generic_plan, verbose, format json) {query}").fetchone()[0][0]
     options = "analyze, timing off, " if analyze else "verbose, "
     # binary=True uses the extended protocol, which refuses more than one statement per call.
     row = conn.execute(f"explain ({options}format json) {query}", binary=True).fetchone()
@@ -102,13 +110,14 @@ def execution_ms(conn, query, timeout_ms, repeat):
     return best, False
 
 
-def sample(conn, queries, runs=50, measure=True, timeout_ms=10_000, repeat=3, setup=(), progress=None):
+def sample(conn, queries, runs=50, measure=True, timeout_ms=10_000, repeat=3, setup=(), progress=None,
+           reference_ms=None):
     """Check (name, sql) pairs. `setup` is SQL applied inside every trial, such as ALTER TABLE statements.
 
     Every trial is one transaction that is rolled back: the statistics it draws are never committed.
     After ANALYZE the transaction becomes read-only, so a query under test cannot write anything.
     """
-    results = [Result(name, text) for name, text in queries]
+    results = [Result(name, text, reference_ms=reference_ms) for name, text in queries]
     for r in results:
         try:
             with conn.transaction(force_rollback=True):
@@ -133,9 +142,10 @@ def sample(conn, queries, runs=50, measure=True, timeout_ms=10_000, repeat=3, se
                 try:
                     with conn.transaction():
                         tree = explain(conn, r.sql)["Plan"]
+                        r.words |= condition_words(tree)
                         plan = seen[id(r)].setdefault(shape(tree), Plan(brief(tree)))
                         plan.runs += 1
-                        if measure and plan.ms is None:
+                        if measure and plan.ms is None and not has_parameters(r.sql):
                             plan.ms, plan.timed_out = execution_ms(conn, r.sql, timeout_ms, repeat)
                 except psycopg.Error as e:
                     r.error = str(e).strip().splitlines()[0]

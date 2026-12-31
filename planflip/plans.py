@@ -47,6 +47,22 @@ def split_sql(text):
     return [s.strip() for s in out if s.strip()]
 
 
+def has_parameters(text):
+    """True for $1-style placeholders outside strings, as pg_stat_statements stores them."""
+    code = "".join(m.group("other") or " " for m in TOKEN.finditer(text))
+    return re.search(r"\$\d", code) is not None
+
+
+def condition_words(node):
+    """Identifiers used in filters and joins anywhere in a plan."""
+    words = set()
+    for n in walk(node):
+        for key, value in n.items():
+            if key.endswith(("Cond", "Filter")) or key == "One-Time Filter":
+                words.update(re.findall(r"[^\W\d]\w*", re.sub(r"'(?:[^']|'')*'", " ", str(value))))
+    return words
+
+
 def interval(hits, runs, z=1.96):
     """95% Wilson interval for a share seen in `runs` samples: 0 of 50 does not mean 0%."""
     if not runs:

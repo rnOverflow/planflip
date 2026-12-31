@@ -1,6 +1,6 @@
 import pytest
 
-from planflip.plans import brief, interval, shape, split_sql
+from planflip.plans import brief, condition_words, has_parameters, interval, shape, split_sql
 
 
 def node(kind, rows=1, children=(), **extra):
@@ -43,3 +43,13 @@ def test_no_flips_seen_is_not_no_risk():
     assert low == 0 and 0.05 < high < 0.08
     low, high = interval(25, 50)
     assert low < 0.5 < high
+
+
+def test_parameters_are_found_only_in_code():
+    assert has_parameters("select * from t where a = $1")
+    assert not has_parameters("select '$1', $x$ $2 $x$ -- $3")
+
+
+def test_condition_words_skip_literals():
+    words = condition_words(node("Seq Scan", 1, Filter="((owner = 7) AND (kind = 'secret'::text))"))
+    assert {"owner", "kind"} <= words and "secret" not in words

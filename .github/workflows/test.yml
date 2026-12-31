@@ -1,0 +1,30 @@
+name: test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { postgres: "14", python: "3.9" }
+          - { postgres: "15", python: "3.10" }
+          - { postgres: "16", python: "3.11" }
+          - { postgres: "17", python: "3.12" }
+          - { postgres: "18", python: "3.13" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python }}" }
+      - name: Start Postgres
+        run: |
+          docker run -d --name pg -p 5432:5432 --shm-size=512m -e POSTGRES_HOST_AUTH_METHOD=trust postgres:${{ matrix.postgres }} \
+            -c shared_preload_libraries=pg_stat_statements -c fsync=off
+          for i in $(seq 60); do psql -h localhost -U postgres -c 'select 1' >/dev/null 2>&1 && break; sleep 1; done
+      - run: pip install -e ".[test]"
+      - run: pytest -v
+        env: { PLANFLIP_TEST_DSN: "host=localhost user=postgres dbname=postgres" }
